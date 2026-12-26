@@ -13,5 +13,8 @@ pollster = "0.4"
 egui = "0.29"
 egui-wgpu = "0.29"
 egui-winit = "0.29"
+glam = "0.29"
+noise = "0.9"
+bytemuck = { version = "1", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
