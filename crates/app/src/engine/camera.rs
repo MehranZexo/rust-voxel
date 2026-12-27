@@ -10,6 +10,11 @@ pub struct Camera {
     pub zfar: f32,
 }
 
+pub struct FrustumPlane {
+    pub normal: Vec3,
+    pub d: f32,
+}
+
 impl Camera {
     pub fn new(aspect: f32) -> Self {
         Self {
@@ -44,5 +49,37 @@ impl Camera {
         let view = Mat4::look_at_rh(self.position, target, Vec3::Y);
         let proj = Mat4::perspective_rh(self.fovy, self.aspect, self.znear, self.zfar);
         proj * view
+    }
+
+    pub fn frustum_planes(&self) -> [FrustumPlane; 6] {
+        let vp = self.view_proj();
+
+        // استخراج سطرها از ماتریس column-major
+        let rows = [
+            glam::Vec4::new(vp.col(0).x, vp.col(1).x, vp.col(2).x, vp.col(3).x),
+            glam::Vec4::new(vp.col(0).y, vp.col(1).y, vp.col(2).y, vp.col(3).y),
+            glam::Vec4::new(vp.col(0).z, vp.col(1).z, vp.col(2).z, vp.col(3).z),
+            glam::Vec4::new(vp.col(0).w, vp.col(1).w, vp.col(2).w, vp.col(3).w),
+        ];
+
+        // فرمول استاندارد: plane = row3 ± rowX
+        let extract = |a: glam::Vec4, b: glam::Vec4| -> FrustumPlane {
+            let plane = a + b;
+            let n = glam::Vec3::new(plane.x, plane.y, plane.z);
+            let len = n.length();
+            FrustumPlane {
+                normal: n / len,
+                d: plane.w / len,
+            }
+        };
+
+        [
+            extract(rows[3], rows[0]),  // left
+            extract(rows[3], -rows[0]), // right
+            extract(rows[3], rows[1]),  // bottom
+            extract(rows[3], -rows[1]), // top
+            extract(rows[3], rows[2]),  // near
+            extract(rows[3], -rows[2]), // far
+        ]
     }
 }
