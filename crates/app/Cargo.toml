@@ -15,3 +15,6 @@ noise.workspace = true
 bytemuck.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+net = { path = "../net" }
+png = "0.17"
+cpal.workspace = true

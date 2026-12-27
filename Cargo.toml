@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/app"]
+members = ["crates/app", "crates/net"]
 
 [workspace.package]
 version = "0.1.0"
@@ -18,3 +18,4 @@ noise = "0.9"
 bytemuck = { version = "1", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+cpal = "0.15"
