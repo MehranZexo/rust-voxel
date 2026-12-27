@@ -19,6 +19,7 @@ pub struct HudState<'a> {
     pub player_ids: &'a [u32],
     pub main_menu: bool,
     pub audio: Option<&'a crate::engine::audio::AudioInfo>,
+    pub debug_visible: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

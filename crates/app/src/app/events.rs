@@ -93,6 +93,10 @@ impl ApplicationHandler for App {
                 if let PhysicalKey::Code(code) = &key_ev.physical_key {
                     match key_ev.state {
                         ElementState::Pressed => {
+                            if *code == KeyCode::F1 && !key_ev.repeat {
+                                self.debug_visible = !self.debug_visible;
+                                return;
+                            }
                             if *code == KeyCode::Escape && !key_ev.repeat {
                                 if self.inventory_open {
                                     self.inventory_open = false;
@@ -215,6 +219,7 @@ impl ApplicationHandler for App {
                     player_ids: &player_ids,
                     main_menu: self.main_menu,
                     audio: self.audio.as_ref(),
+                    debug_visible: self.debug_visible,
                 };
 
                 let mut action = UiAction::None;

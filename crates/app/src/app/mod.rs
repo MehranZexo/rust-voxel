@@ -49,6 +49,7 @@ pub(crate) struct App {
     pub(crate) connection_lost_notice: bool,
     pub(crate) remote_players: HashMap<u32, RemotePlayer>,
     pub(crate) audio: Option<AudioInfo>,
+    pub(crate) debug_visible: bool,
 }
 
 pub(crate) struct RemotePlayer {
@@ -103,6 +104,7 @@ impl App {
             connection_lost_notice: false,
             remote_players: HashMap::new(),
             audio: None,
+            debug_visible: false,
         }
     }
     pub(crate) fn select_slot(&mut self, slot: usize) {

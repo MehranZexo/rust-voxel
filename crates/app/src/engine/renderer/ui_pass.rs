@@ -15,14 +15,16 @@ impl Renderer {
         let raw_input = self.egui_state.take_egui_input(&self.window);
         let action_cell = std::cell::RefCell::new(UiAction::None);
         let full_output = self.egui_ctx.run(raw_input, |ctx| {
-            crate::ui::debug::debug_panel(
-                ctx,
-                self.fps_ema,
-                self.frame_count,
-                hud.player_pos,
-                hud.on_ground,
-                hud.audio,
-            );
+            if hud.debug_visible {
+                crate::ui::debug::debug_panel(
+                    ctx,
+                    self.fps_ema,
+                    self.frame_count,
+                    hud.player_pos,
+                    hud.on_ground,
+                    hud.audio,
+                );
+            }
             if hud.inventory_open {
                 if let Some(action) = crate::ui::inventory::inventory_screen(
                     ctx,
