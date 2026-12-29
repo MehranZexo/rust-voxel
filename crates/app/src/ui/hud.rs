@@ -118,3 +118,40 @@ pub fn hotbar(ctx: &egui::Context, blocks: &[&str], selected_slot: usize) -> Opt
         });
     clicked
 }
+
+/// نوارهای سلامت / گرسنگی / حالت بازی — پایین-چپ صفحه.
+pub fn survival_bars(ctx: &egui::Context, health: f32, hunger: f32, mode: &str) {
+    egui::Area::new(egui::Id::new("survival_bars"))
+        .anchor(egui::Align2::LEFT_BOTTOM, [18.0, -18.0])
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::none()
+                .fill(egui::Color32::from_rgba_unmultiplied(0, 0, 0, 120))
+                .inner_margin(egui::Margin::symmetric(8.0, 5.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("♥").color(egui::Color32::from_rgb(255, 90, 90)),
+                        );
+                        ui.add(
+                            egui::ProgressBar::new((health / 20.0).clamp(0.0, 1.0))
+                                .desired_width(90.0)
+                                .text(format!("{health:.0}")),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new("🍗").color(egui::Color32::from_rgb(230, 170, 80)),
+                        );
+                        ui.add(
+                            egui::ProgressBar::new((hunger / 20.0).clamp(0.0, 1.0))
+                                .desired_width(90.0)
+                                .text(format!("{hunger:.0}")),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(mode).color(egui::Color32::from_rgb(140, 220, 255)),
+                        );
+                    });
+                });
+        });
+}

@@ -1,4 +1,5 @@
 use super::App;
+use crate::world::lod::desired_lod;
 use crate::world::stream::JobResult;
 
 impl App {
@@ -51,23 +52,20 @@ impl App {
                 streamer.request_generate(cx, cz, dist);
             }
 
-            // 4) درخواست mesh چانک‌های dirty
+            // 4) تازه‌سازی LOD: چانک‌هایی که LOD مطلوبشان عوض شده دوباره mesh شوند
+            world.refresh_lod(pcx, pcz);
+
+            // 5) درخواست mesh چانک‌های dirty
             for (cx, cz, ver) in world.dirty_jobs() {
                 if streamer.mesh_in_flight(cx, cz, ver) {
                     continue;
                 }
                 if let Some(center) = world.center_chunk(cx, cz) {
-                    // تعیین LOD بر اساس فاصله
-                    let dist = ((cx - pcx).pow(2) + (cz - pcz).pow(2)) as f32;
-                    let lod_level = if dist < 16.0 {
-                        0
-                    } else if dist < 64.0 {
-                        1
-                    } else {
-                        2
-                    };
+                    let dist = (cx - pcx).pow(2) + (cz - pcz).pow(2);
+                    let lod_level = desired_lod(dist);
                     let neigh = world.neighborhood(cx, cz, lod_level);
-                    streamer.request_mesh(cx, cz, ver, dist as i32, center, neigh);
+                    world.set_mesh_lod(cx, cz, lod_level);
+                    streamer.request_mesh(cx, cz, ver, dist, center, neigh);
                 }
             }
         }

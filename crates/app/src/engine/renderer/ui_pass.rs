@@ -1,5 +1,5 @@
 use super::Renderer;
-use crate::ui::{HudState, UiAction};
+use crate::ui::{HudState, MenuScreen, UiAction};
 
 impl Renderer {
     pub(super) fn render_ui(
@@ -22,15 +22,22 @@ impl Renderer {
                     self.frame_count,
                     hud.player_pos,
                     hud.on_ground,
-                    hud.audio,
                 );
             }
-            if hud.inventory_open {
+
+            if hud.menu != MenuScreen::Playing {
+                let menu_action =
+                    crate::ui::menu::draw(ctx, hud, render_distance, vsync, resolution_scale);
+                if menu_action != UiAction::None {
+                    *action_cell.borrow_mut() = menu_action;
+                }
+            } else if hud.inventory_open {
                 if let Some(action) = crate::ui::inventory::inventory_screen(
                     ctx,
                     hud.backpack,
                     hud.blocks,
                     hud.selected_slot,
+                    hud.equipment,
                     hud.skin_preview,
                 ) {
                     *action_cell.borrow_mut() = action;
@@ -40,6 +47,7 @@ impl Renderer {
                 crate::ui::hud::breaking_indicator(ctx, hud.breaking_progress);
                 crate::ui::hud::connection_lost(ctx, hud.connection_lost);
                 crate::ui::hud::player_list(ctx, hud.player_ids);
+                crate::ui::hud::survival_bars(ctx, hud.health, hud.hunger, hud.game_mode);
                 if let Some(message) =
                     crate::ui::hud::chat_panel(ctx, hud.chat_open, hud.chat_messages)
                 {
@@ -49,15 +57,14 @@ impl Renderer {
                     *action_cell.borrow_mut() = UiAction::SelectSlot(slot);
                 }
             } else {
-                *action_cell.borrow_mut() = crate::ui::pause::pause_menu(
-                    ctx,
-                    hud.main_menu,
-                    render_distance,
-                    vsync,
-                    resolution_scale,
-                );
+                let pause_action =
+                    crate::ui::pause::pause_menu(ctx, render_distance, vsync, resolution_scale);
+                if pause_action != UiAction::None {
+                    *action_cell.borrow_mut() = pause_action;
+                }
             }
         });
+
         let action = action_cell.into_inner();
         self.egui_state
             .handle_platform_output(&self.window, full_output.platform_output);
@@ -66,6 +73,7 @@ impl Renderer {
         let primitives = self
             .egui_ctx
             .tessellate(full_output.shapes, pixels_per_point);
+
         for (id, delta) in &full_output.textures_delta.set {
             self.egui_renderer
                 .update_texture(&self.device, &self.queue, *id, delta);
@@ -75,6 +83,7 @@ impl Renderer {
             size_in_pixels: [self.config.width, self.config.height],
             pixels_per_point,
         };
+
         let command_buffers = self.egui_renderer.update_buffers(
             &self.device,
             &self.queue,
@@ -82,6 +91,7 @@ impl Renderer {
             &primitives,
             &screen,
         );
+
         {
             let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("egui"),
@@ -100,9 +110,11 @@ impl Renderer {
             let mut pass = pass.forget_lifetime();
             self.egui_renderer.render(&mut pass, &primitives, &screen);
         }
+
         for id in &full_output.textures_delta.free {
             self.egui_renderer.free_texture(id);
         }
+
         (action, command_buffers)
     }
 }

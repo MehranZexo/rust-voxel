@@ -7,3 +7,4 @@ pub mod render_upload;
 pub mod stream;
 mod world;
 pub use world::World;
+pub mod lod;

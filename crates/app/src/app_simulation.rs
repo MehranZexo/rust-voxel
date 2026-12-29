@@ -13,6 +13,7 @@ impl App {
             let now = Instant::now();
             let dt = now.duration_since(self.last_time).as_secs_f32().min(0.1);
             self.last_time = now;
+
             let smoothing = (dt * 12.0).clamp(0.0, 1.0);
             for remote in self.remote_players.values_mut() {
                 remote.position = remote.position.lerp(remote.target, smoothing);
@@ -46,9 +47,15 @@ impl App {
 
             if let Some(world) = &mut self.world {
                 self.player.update(world, &input, dt);
+
+                let moved = self.player.vel.length() * dt;
+                self.survival
+                    .tick(&mut self.player, dt, self.game_mode, moved, input.jump);
+
                 self.entities
                     .update(world, self.player.pos, dt, self.settings.render_distance);
-                if self.left_mouse_held {
+
+                if self.left_mouse_held && self.game_mode.can_break() {
                     let target =
                         raycast::raycast(world, self.player.eye_pos(), self.player.forward(), 6.0)
                             .map(|hit| hit.pos);
@@ -58,7 +65,12 @@ impl App {
                     }
                     if let Some(pos) = target {
                         self.break_time += dt;
-                        if self.break_time >= 0.65 {
+                        let needed = crate::gameplay::items::effective_break_seconds(
+                            world.get_block(pos.x, pos.y, pos.z),
+                            &self.inventory,
+                            self.game_mode,
+                        );
+                        if self.break_time >= needed {
                             let mut apply_local = true;
                             if let Some(session) = &mut self.session {
                                 session.send(&NetMessage::BlockEdit {
@@ -101,6 +113,12 @@ impl App {
 
             self.update_world_streaming();
             self.process_network();
+
+            self.autosave_timer += dt;
+            if self.autosave_timer >= self.settings.autosave_secs {
+                self.autosave_timer = 0.0;
+                self.save_world();
+            }
         } else {
             self.last_time = Instant::now();
         }

@@ -2,4 +2,14 @@
 **/*.rs.bk
 *.pdb
 .DS_Store
+
+# تنظیمات و سیوهای محلی
 /settings.toml
+/world.dat
+/worlds/
+/player_skin.path
+1skin.png
+
+# خروجی‌های دامپ
+/dump-part*.txt
+/project-full-tree.txt

@@ -23,6 +23,7 @@ pub struct World {
     meshes: HashMap<(i32, i32), ChunkMesh>,
     dirty: HashSet<(i32, i32)>,
     mesh_ver: HashMap<(i32, i32), u64>,
+    mesh_lod: HashMap<(i32, i32), u8>,
     edits: HashMap<(i32, i32, i32), Block>,
 }
 
@@ -34,6 +35,7 @@ impl World {
             meshes: HashMap::new(),
             dirty: HashSet::new(),
             mesh_ver: HashMap::new(),
+            mesh_lod: HashMap::new(),
             edits: HashMap::new(),
         }
     }
@@ -73,6 +75,7 @@ impl World {
         for (cx, cz) in &removed {
             self.chunks.remove(&(*cx, *cz));
             self.meshes.remove(&(*cx, *cz));
+            self.mesh_lod.remove(&(*cx, *cz));
             self.dirty.remove(&(*cx, *cz));
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let (nx, nz) = (cx + dx, cz + dz);
@@ -189,6 +192,25 @@ impl World {
             },
         );
         true
+    }
+
+    pub fn set_mesh_lod(&mut self, cx: i32, cz: i32, lod: u8) {
+        self.mesh_lod.insert((cx, cz), lod);
+    }
+
+    /// چانک‌هایی که LOD مطلوبشان با LOD ذخیره‌شده فرق دارد را dirty کن.
+    pub fn refresh_lod(&mut self, pcx: i32, pcz: i32) {
+        let keys: Vec<(i32, i32)> = self.chunks.keys().copied().collect();
+        for (cx, cz) in keys {
+            let d = (cx - pcx).pow(2) + (cz - pcz).pow(2);
+            let want = crate::world::lod::desired_lod(d);
+            if let Some(&have) = self.mesh_lod.get(&(cx, cz)) {
+                if have != want {
+                    self.bump_version(cx, cz);
+                    self.dirty.insert((cx, cz));
+                }
+            }
+        }
     }
 
     pub fn get_mesh(&self, cx: i32, cz: i32) -> Option<&ChunkMesh> {

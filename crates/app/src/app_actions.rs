@@ -1,5 +1,5 @@
 use crate::app::App;
-use crate::ui::UiAction;
+use crate::ui::{MenuScreen, UiAction};
 use net::{Message as NetMessage, Session as NetworkSession};
 use std::time::{SystemTime, UNIX_EPOCH};
 use winit::event_loop::ActiveEventLoop;
@@ -8,7 +8,7 @@ impl App {
     pub(crate) fn apply_ui_action(&mut self, action: UiAction, event_loop: &ActiveEventLoop) {
         match action {
             UiAction::Exit => {
-                tracing::info!("exit to desktop from pause menu");
+                tracing::info!("exit to desktop");
                 self.prepare_for_exit();
                 self.save_world();
                 if let Some(renderer) = &self.renderer {
@@ -17,7 +17,7 @@ impl App {
                 event_loop.exit();
             }
             UiAction::Resume => {
-                self.main_menu = false;
+                self.menu = MenuScreen::Playing;
                 self.set_paused(false);
             }
             UiAction::SelectSlot(slot) => self.select_slot(slot),
@@ -74,7 +74,7 @@ impl App {
                 match NetworkSession::host(28080, 1, seed) {
                     Ok(session) => {
                         self.session = Some(session);
-                        self.main_menu = false;
+                        self.menu = MenuScreen::Playing;
                         self.set_paused(false);
                         tracing::info!("hosting UDP game on port 28080");
                     }
@@ -87,7 +87,7 @@ impl App {
                     Ok(address) => match NetworkSession::join(address, next_player_id()) {
                         Ok(session) => {
                             self.session = Some(session);
-                            self.main_menu = false;
+                            self.menu = MenuScreen::Playing;
                             self.set_paused(false);
                             tracing::info!("joining {address}");
                         }
@@ -110,8 +110,86 @@ impl App {
                 self.chat_open = false;
             }
             UiAction::SetPlayerSkin(path) => {
-                self.apply_player_skin(&path);
+                if self.menu == MenuScreen::Settings || self.menu == MenuScreen::Main {
+                    self.apply_player_skin(&path);
+                } else {
+                    tracing::warn!("skin can only be changed from the main menu");
+                }
             }
+            UiAction::ToggleMonitor => {
+                let new_state = !self.monitor.is_local_monitor();
+                self.monitor.set_local_monitor(new_state);
+                tracing::info!(
+                    "local audio monitor: {}",
+                    if new_state { "ON" } else { "OFF" }
+                );
+            }
+            UiAction::ToggleMute => {
+                let new_state = !self.monitor.is_muted();
+                self.monitor.set_muted(new_state);
+                tracing::info!("voice muted: {}", if new_state { "ON" } else { "OFF" });
+            }
+            UiAction::SetSensitivity(value) => {
+                self.player.sensitivity = value.clamp(0.0005, 0.0080);
+            }
+            UiAction::ToggleThirdPerson => {
+                self.third_person = !self.third_person;
+            }
+
+            UiAction::OpenWorlds => self.open_worlds(),
+            UiAction::OpenSettings => self.open_settings(),
+            UiAction::OpenGameSettings => {
+                self.menu = MenuScreen::GameSettings;
+                self.set_paused(true);
+            }
+            UiAction::CloseSettings => {
+                if self.menu == MenuScreen::GameSettings {
+                    self.menu = MenuScreen::Playing;
+                    self.set_paused(true);
+                } else {
+                    self.back_to_main();
+                }
+            }
+            UiAction::BackToMain => {
+                if self.guest_world_backup.is_some() {
+                    self.restore_guest_world(false);
+                } else {
+                    self.save_world();
+                    self.session = None;
+                }
+                self.inventory_open = false;
+                self.chat_open = false;
+                self.set_paused(true);
+                self.back_to_main();
+                self.refresh_worlds();
+            }
+            UiAction::PlayWorld(name) => {
+                if self.guest_world_backup.is_none() {
+                    self.save_world();
+                }
+                self.play_world(&name);
+            }
+            UiAction::CreateWorld(name, seed) => {
+                if self.guest_world_backup.is_none() {
+                    self.save_world();
+                }
+                self.create_world(name, seed);
+            }
+            UiAction::DeleteWorld(name) => self.delete_world(&name),
+
+            UiAction::SelectInputDevice(name) => {
+                self.selected_input = name.clone();
+                self.settings.input_device = name;
+                let _ = self.settings.save(std::path::Path::new("settings.toml"));
+                self.restart_audio();
+            }
+            UiAction::SelectOutputDevice(name) => {
+                self.selected_output = name.clone();
+                self.settings.output_device = name;
+                let _ = self.settings.save(std::path::Path::new("settings.toml"));
+                self.restart_audio();
+            }
+            UiAction::SwapEquipmentSlot(slot) => self.inventory.swap_equipment_slot(slot),
             UiAction::None => {}
         }
     }

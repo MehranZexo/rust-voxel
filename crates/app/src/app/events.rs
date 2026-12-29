@@ -1,12 +1,9 @@
 use super::{block_name, App};
-use crate::engine::audio::AudioInfo;
+use crate::engine::audio::{spawn_opus_worker, AudioCapture, AudioInfo, AudioOutput};
 use crate::engine::camera::Camera;
 use crate::engine::renderer::Renderer;
-use crate::gameplay::persistence;
-use crate::ui::{HudState, UiAction};
+use crate::ui::{HudState, MenuScreen, UiAction};
 use crate::world::raycast;
-use crate::world::stream::ChunkStreamer;
-use crate::world::World;
 use net::Session as NetworkSession;
 use std::sync::Arc;
 use std::time::Instant;
@@ -25,6 +22,7 @@ impl ApplicationHandler for App {
                 .with_inner_size(LogicalSize::new(1280.0, 720.0));
             let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
             tracing::info!("window created");
+
             let renderer = pollster::block_on(Renderer::new(window));
             self.renderer = Some(renderer);
             if let Some(renderer) = &mut self.renderer {
@@ -34,36 +32,15 @@ impl ApplicationHandler for App {
             if let Ok(path) = std::fs::read_to_string("player_skin.path") {
                 self.apply_player_skin(path.trim());
             }
-            let workers = std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(4)
-                .clamp(2, 8);
-            tracing::info!("streamer workers: {}", workers);
-            let (seed, edits) = match persistence::load(std::path::Path::new("world.dat")) {
-                Ok(save) => {
-                    self.player.pos = save.player_pos;
-                    tracing::info!("loaded world.dat");
-                    (save.seed, save.edits)
-                }
-                Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
-                    tracing::warn!("could not load world.dat, starting a new world: {err}");
-                    (1337, Default::default())
-                }
-                Err(_) => (1337, Default::default()),
-            };
-            self.world = Some(World::with_edits(seed, edits));
-            self.streamer = Some(ChunkStreamer::new(seed, workers));
-            let (pcx, pcz) = self.chunk_of_player();
-            if let (Some(world), Some(streamer)) = (&mut self.world, &mut self.streamer) {
-                for (cx, cz) in world.missing_chunks(pcx, pcz, self.settings.render_distance) {
-                    let dist = (cx - pcx).pow(2) + (cz - pcz).pow(2);
-                    streamer.request_generate(cx, cz, dist);
-                }
-            }
+
+            // منوی اصلی قبل از لود جهان
+            self.refresh_worlds();
+            self.menu = MenuScreen::Main;
             self.paused = true;
             if let Some(r) = &self.renderer {
                 r.set_paused(true);
             }
+
             if self.audio.is_none() {
                 let info = AudioInfo::probe();
                 tracing::info!(
@@ -74,9 +51,58 @@ impl ApplicationHandler for App {
                 );
                 self.audio = Some(info);
             }
+            if self.output.is_none() {
+                let output = if self.selected_output.is_empty() {
+                    None
+                } else {
+                    Some(self.selected_output.as_str())
+                };
+                match AudioOutput::start_with_device(output) {
+                    Ok(out) => {
+                        tracing::info!(
+                            "audio output initialized: {} Hz, {} ch",
+                            out.sample_rate,
+                            out.channels
+                        );
+                        self.output = Some(out);
+                    }
+                    Err(err) => tracing::warn!("could not start audio output: {err}"),
+                }
+            }
+            if self.capture.is_none() {
+                let input = if self.selected_input.is_empty() {
+                    None
+                } else {
+                    Some(self.selected_input.as_str())
+                };
+                let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
+                match AudioCapture::start_with_device(input, tx) {
+                    Ok(cap) => {
+                        tracing::info!("audio capture initialized");
+                        self.capture = Some(cap);
+                        if let Some(out) = self.output.as_ref() {
+                            let queue = out.queue_handle();
+                            let join = spawn_opus_worker(
+                                rx,
+                                queue,
+                                self.voice_inbox.clone(),
+                                self.voice_outbox.clone(),
+                                self.monitor.clone(),
+                                self.voice_stats.clone(),
+                                self.opus_worker_quit.clone(),
+                            );
+                            self.opus_worker_handle = Some(join);
+                            tracing::info!("opus worker spawned (PTT=V, Mute=M)");
+                        }
+                    }
+                    Err(err) => tracing::warn!("could not start audio capture: {err}"),
+                }
+            }
+
             self.last_time = Instant::now();
         }
     }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         if matches!(event, WindowEvent::CloseRequested) {
             tracing::info!("close requested");
@@ -88,6 +114,7 @@ impl ApplicationHandler for App {
             event_loop.exit();
             return;
         }
+
         match &event {
             WindowEvent::KeyboardInput { event: key_ev, .. } => {
                 if let PhysicalKey::Code(code) = &key_ev.physical_key {
@@ -103,13 +130,30 @@ impl ApplicationHandler for App {
                                     self.set_paused(false);
                                 } else if self.chat_open {
                                     self.chat_open = false;
-                                } else if self.main_menu {
-                                    self.main_menu = false;
-                                    self.set_paused(false);
+                                } else if self.menu == MenuScreen::GameSettings {
+                                    self.menu = MenuScreen::Playing;
+                                    self.set_paused(true);
+                                } else if self.menu == MenuScreen::Worlds
+                                    || self.menu == MenuScreen::Settings
+                                {
+                                    self.menu = MenuScreen::Main;
+                                } else if self.menu == MenuScreen::Main {
+                                    // منوی اصلی: Esc کاری نمی‌کند
                                 } else {
                                     self.set_paused(!self.paused);
                                 }
                                 return;
+                            }
+                            if *code == KeyCode::KeyV {
+                                self.monitor.set_ptt(true);
+                            }
+                            if *code == KeyCode::KeyM && !key_ev.repeat {
+                                let new_muted = !self.monitor.is_muted();
+                                self.monitor.set_muted(new_muted);
+                                tracing::info!(
+                                    "voice muted: {}",
+                                    if new_muted { "ON" } else { "OFF" }
+                                );
                             }
                             if !self.paused {
                                 if *code == KeyCode::KeyT {
@@ -141,6 +185,9 @@ impl ApplicationHandler for App {
                             }
                         }
                         ElementState::Released => {
+                            if let PhysicalKey::Code(KeyCode::KeyV) = &key_ev.physical_key {
+                                self.monitor.set_ptt(false);
+                            }
                             self.keys.remove(code);
                         }
                     }
@@ -169,6 +216,7 @@ impl ApplicationHandler for App {
                     self.set_paused(true);
                 }
                 self.keys.clear();
+                self.monitor.set_ptt(false);
             }
             WindowEvent::Resized(size) => {
                 if let Some(r) = &mut self.renderer {
@@ -189,6 +237,35 @@ impl ApplicationHandler for App {
                 let skin_preview = self.renderer.as_ref().and_then(|renderer| {
                     renderer.skin_preview.as_ref().map(|texture| texture.id())
                 });
+                let capture_snapshot = self.capture.as_ref().map(|c| c.snapshot());
+                let voice_snapshot = {
+                    let mut s = self.voice_stats.lock().unwrap().clone();
+                    if let Ok(inbox) = self.voice_inbox.lock() {
+                        s.remote_senders = inbox.buffers.len();
+                        s.remote_frames_received = inbox.stats.remote_frames_received;
+                    }
+                    s
+                };
+
+                let breaking_progress = if self.left_mouse_held {
+                    self.breaking_target.and_then(|pos| {
+                        self.world.as_ref().map(|world| {
+                            let needed = crate::gameplay::items::break_seconds(
+                                world.get_block(pos.x, pos.y, pos.z),
+                                None,
+                                self.game_mode,
+                            );
+                            if needed.is_finite() && needed > 0.0 {
+                                (self.break_time / needed).clamp(0.0, 1.0)
+                            } else {
+                                1.0
+                            }
+                        })
+                    })
+                } else {
+                    None
+                };
+
                 let hud = HudState {
                     selected_block: block_name(self.inventory.selected_block()),
                     blocks: &[
@@ -205,10 +282,11 @@ impl ApplicationHandler for App {
                     selected_slot: self.inventory.selected,
                     inventory_open: self.inventory_open,
                     backpack: &backpack_names,
+                    equipment: &self.inventory.equipment,
                     skin_preview,
                     on_ground: self.player.on_ground,
                     player_pos: self.player.pos,
-                    breaking_progress: self.left_mouse_held.then_some(self.break_time / 0.65),
+                    breaking_progress,
                     chat_open: self.chat_open,
                     chat_messages: &self.chat_messages,
                     connection_lost: self.connection_lost_notice
@@ -217,8 +295,22 @@ impl ApplicationHandler for App {
                             .as_ref()
                             .is_some_and(NetworkSession::connection_lost),
                     player_ids: &player_ids,
-                    main_menu: self.main_menu,
+                    menu: self.menu,
+                    worlds: &self.world_entries,
+                    active_world: self.active_world.as_deref(),
+                    health: self.survival.stats.health,
+                    hunger: self.survival.stats.hunger,
+                    game_mode: self.game_mode.name(),
+                    sensitivity: self.player.sensitivity,
+                    third_person: self.third_person,
+                    selected_input: &self.selected_input,
+                    selected_output: &self.selected_output,
                     audio: self.audio.as_ref(),
+                    capture: capture_snapshot.as_ref(),
+                    voice_stats: Some(&voice_snapshot),
+                    ptt_active: self.monitor.is_ptt(),
+                    muted: self.monitor.is_muted(),
+                    local_monitor: self.monitor.is_local_monitor(),
                     debug_visible: self.debug_visible,
                 };
 
@@ -237,10 +329,12 @@ impl ApplicationHandler for App {
                 let index_base = entity_verts.len() as u32;
                 entity_verts.extend(weather_verts);
                 entity_idxs.extend(weather_idxs.into_iter().map(|index| index + index_base));
+
                 let target = self.world.as_ref().and_then(|world| {
                     raycast::raycast(world, self.player.eye_pos(), self.player.forward(), 6.0)
                         .map(|hit| hit.pos)
                 });
+
                 if let Some(r) = &mut self.renderer {
                     r.set_target_block(target);
                     let aspect = r.aspect();
@@ -265,10 +359,12 @@ impl ApplicationHandler for App {
             }
             _ => {}
         }
+
         if let Some(r) = &mut self.renderer {
             let _ = r.on_window_event(&event);
         }
     }
+
     fn device_event(
         &mut self,
         _event_loop: &ActiveEventLoop,
@@ -282,6 +378,7 @@ impl ApplicationHandler for App {
             self.player.mouse_look(delta.0, delta.1);
         }
     }
+
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(r) = &self.renderer {
             r.request_redraw();
